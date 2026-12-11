@@ -16,8 +16,11 @@ static const int vertpad      = 0;   /* bar padding: none (retro) */
 static const int sidepad      = 0;
 static int showbar            = 1;
 static int topbar             = 1;
-static const char *fonts[]    = { "JetBrainsMono Nerd Font:size=10" };
-static const char dmenufont[] = "JetBrainsMono Nerd Font:size=10";
+static const char *fonts[]    = {
+	"JetBrainsMono Nerd Font Propo:size=10",
+	"Symbols Nerd Font:size=11",
+};
+static const char dmenufont[] = "JetBrainsMono Nerd Font Propo:size=10";
 
 /* ink + vibrant bar accents */
 static char normbg[]       = "#0c0e12";
