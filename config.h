@@ -161,6 +161,32 @@ cyclesplit(const Arg *arg)
 	setlayout(&a);
 }
 
+static void
+centerwindow(const Arg *arg)
+{
+	Client *c = selmon->sel;
+	if (!c || c->isfullscreen)
+		return;
+	if (!c->isfloating && selmon->lt[selmon->sellt]->arrange)
+		togglefloating(NULL);
+	if (!(c = selmon->sel))
+		return;
+	resize(c, selmon->wx + (selmon->ww - WIDTH(c)) / 2,
+	          selmon->wy + (selmon->wh - HEIGHT(c)) / 2, c->w, c->h, 0);
+}
+
+/* Super+Shift+grave: float the window and park it on the scratch tag */
+static void
+sendtoscratch(const Arg *arg)
+{
+	Client *c = selmon->sel;
+	if (!c)
+		return;
+	if (!c->isfloating && selmon->lt[selmon->sellt]->arrange)
+		togglefloating(NULL);
+	tag(arg);
+}
+
 #include <X11/XF86keysym.h>
 
 static const Key keys[] = {
@@ -195,6 +221,8 @@ static const Key keys[] = {
 	{ MODKEY,                       XK_s,      cyclesplit,     {0} },
 	{ MODKEY,                       XK_z,      zoom,           {0} },
 	{ MODKEY,                       XK_grave,  togglescratch,  {.ui = 0 } },
+	{ MODKEY|ShiftMask,             XK_grave,  sendtoscratch,  {.ui = SPTAG(0) } },
+	{ MODKEY,                       XK_c,      centerwindow,   {0} },
 	{ MODKEY|ControlMask,           XK_t,      togglescratch,  {.ui = 1 } },
 	{ MODKEY|ControlMask,           XK_d,      togglescratch,  {.ui = 1 } },
 
