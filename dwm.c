@@ -81,7 +81,7 @@ enum { SchemeNorm, SchemeSel, SchemeTagOcc, SchemeTagEmpty, SchemeTagOther, Sche
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetSystemTray, NetSystemTrayOP, NetSystemTrayOrientation, NetSystemTrayOrientationHorz,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
-       NetWMWindowTypeDialog, NetClientList, NetDesktopNames, NetDesktopViewport, NetNumberOfDesktops, NetCurrentDesktop, NetWMDesktop, NetLast }; /* EWMH atoms */
+       NetWMWindowTypeDialog, NetClientList, NetClientListStacking, NetDesktopNames, NetDesktopViewport, NetNumberOfDesktops, NetCurrentDesktop, NetWMDesktop, NetLast }; /* EWMH atoms */
 enum { Manager, Xembed, XembedInfo, AuseklisMonX, AuseklisMonTags, XLast }; /* Xembed & session atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
 enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
@@ -288,6 +288,7 @@ static void xresupdate(void);
 static void xresreload(const Arg *arg);
 static void updatebars(void);
 static void updateclientlist(void);
+static void updateclientliststacking(void);
 static int updategeom(void);
 static void updatenumlockmask(void);
 static void updatesizehints(Client *c);
@@ -2108,6 +2109,7 @@ restack(Monitor *m)
 	}
 	XSync(dpy, False);
 	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+	updateclientliststacking();
 }
 
 void
@@ -2422,6 +2424,7 @@ setup(void)
 	netatom[NetWMWindowType] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	netatom[NetWMWindowTypeDialog] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
 	netatom[NetClientList] = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+	netatom[NetClientListStacking] = XInternAtom(dpy, "_NET_CLIENT_LIST_STACKING", False);
 	xatom[Manager] = XInternAtom(dpy, "MANAGER", False);
 	xatom[Xembed] = XInternAtom(dpy, "_XEMBED", False);
 	xatom[XembedInfo] = XInternAtom(dpy, "_XEMBED_INFO", False);
@@ -2465,6 +2468,7 @@ setup(void)
 	setdesktopnames();
 	setviewport();
 	XDeleteProperty(dpy, root, netatom[NetClientList]);
+	XDeleteProperty(dpy, root, netatom[NetClientListStacking]);
 	/* select events */
 	wa.cursor = cursor[CurNormal]->cursor;
 	wa.event_mask = SubstructureRedirectMask|SubstructureNotifyMask
@@ -2866,6 +2870,7 @@ updateclientlist(void)
 	long unsigned int deckindex = 0;
 
 	XDeleteProperty(dpy, root, netatom[NetClientList]);
+	XDeleteProperty(dpy, root, netatom[NetClientListStacking]);
 	for (m = mons; m; m = m->next)
 		for (c = m->clients; c; c = c->next) {
 			XChangeProperty(dpy, root, netatom[NetClientList],
@@ -2885,6 +2890,39 @@ updateclientlist(void)
 					PropModeReplace, (unsigned char *)&monx, 1);
 			}
 		}
+	updateclientliststacking();
+}
+
+void
+updateclientliststacking(void)
+{
+	Monitor *m;
+	Client *c;
+	Window *wins = NULL;
+	unsigned int n = 0, cap = 0, i;
+
+	for (m = mons; m; m = m->next)
+		for (c = m->stack; c; c = c->snext)
+			cap++;
+	if (cap == 0) {
+		XDeleteProperty(dpy, root, netatom[NetClientListStacking]);
+		return;
+	}
+	wins = ecalloc(cap, sizeof(Window));
+	/* EWMH requires bottom-to-top stacking order: reverse each monitor's top-to-bottom stack */
+	for (m = mons; m; m = m->next) {
+		unsigned int start = n;
+		for (c = m->stack; c; c = c->snext)
+			wins[n++] = c->win;
+		for (i = 0; i < (n - start) / 2; i++) {
+			Window tmp = wins[start + i];
+			wins[start + i] = wins[n - 1 - i];
+			wins[n - 1 - i] = tmp;
+		}
+	}
+	XChangeProperty(dpy, root, netatom[NetClientListStacking], XA_WINDOW, 32,
+		PropModeReplace, (unsigned char *)wins, n);
+	free(wins);
 }
 void updatecurrentdesktop(void){
 	long rawdata[] = { selmon->tagset[selmon->seltags] };
