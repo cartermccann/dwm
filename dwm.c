@@ -203,6 +203,8 @@ static void drawbars(void);
 static int drawstatusbar(Monitor *m, int bh, char *text, int stw);
 static int status2dtextwidth(const char *text);
 static void migratetag(unsigned int tagmask, Monitor *dest);
+static Monitor *tagowner(unsigned int tagmask);
+static void switchmontag(Monitor *m, unsigned int newtag);
 static void swapview(const Arg *arg);
 static void warpmon(Monitor *m);
 static void enternotify(XEvent *e);
@@ -1037,7 +1039,7 @@ drawbar(Monitor *m)
 	int x, w, tw = 0, stw = 0;
 	int boxs = drw->fonts->h / 9;
 	int boxw = drw->fonts->h / 6 + 2;
-	unsigned int i, occ = 0, urg = 0, other_act = 0;
+	unsigned int i, local_occ = 0, other_owned = 0, urg = 0;
 	Client *c;
 	Monitor *tm;
 
@@ -1053,12 +1055,17 @@ drawbar(Monitor *m)
 	}
 
 	resizebarwin(m);
-	/* Global workspace occupancy & other-monitor active tags */
+	/* Sticky workspace ownership: distinguish this monitor's vs other monitors' workspaces */
 	for (tm = mons; tm; tm = tm->next) {
 		if (tm != m)
-			other_act |= (tm->tagset[tm->seltags] & WSMASK);
+			other_owned |= (tm->tagset[tm->seltags] & WSMASK);
 		for (c = tm->clients; c; c = c->next) {
-			occ |= c->tags;
+			if (c->tags & SPTAGMASK)
+				continue;
+			if (tm == m)
+				local_occ |= (c->tags & WSMASK);
+			else
+				other_owned |= (c->tags & WSMASK);
 			if (c->isurgent)
 				urg |= c->tags;
 		}
@@ -1067,27 +1074,27 @@ drawbar(Monitor *m)
 	for (i = 0; i < LENGTH(tags); i++) {
 		unsigned int mask = 1U << i;
 		int is_act = (m->tagset[m->seltags] & mask) != 0;
-		int is_other = !is_act && ((other_act & mask) != 0);
-		int is_occ = (occ & mask) != 0;
+		int is_other = !is_act && ((other_owned & mask) != 0);
+		int is_local_occ = !is_act && !is_other && ((local_occ & mask) != 0);
 
 		w = TEXTW(tags[i]);
 		if (is_act)
 			drw_setscheme(drw, scheme[SchemeSel]);
 		else if (is_other)
 			drw_setscheme(drw, scheme[SchemeTagOther]);
-		else if (is_occ)
+		else if (is_local_occ)
 			drw_setscheme(drw, scheme[SchemeTagOcc]);
 		else
 			drw_setscheme(drw, scheme[SchemeTagEmpty]);
 
 		drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & mask);
 
-		/* Crisp bottom indicator bar for other-monitor or occupied workspaces */
+		/* Bottom indicator: lavender = owned by another monitor, cobalt = local background */
 		if (is_other) {
 			drw_setscheme(drw, scheme[SchemeTagOther]);
 			XSetForeground(drw->dpy, drw->gc, scheme[SchemeTagOther][ColBorder].pixel);
 			XFillRectangle(drw->dpy, drw->drawable, drw->gc, x + 2, bh - 2, w - 4, 2);
-		} else if (!is_act && is_occ) {
+		} else if (is_local_occ) {
 			XSetForeground(drw->dpy, drw->gc, scheme[SchemeSel][ColBg].pixel);
 			XFillRectangle(drw->dpy, drw->drawable, drw->gc, x + 4, bh - 2, w - 8, 2);
 		}
@@ -2459,31 +2466,37 @@ tag(const Arg *arg)
 	if (selmon->sel && arg->ui & TAGMASK) {
 		unsigned int newtag = arg->ui & TAGMASK;
 		Client *c = selmon->sel;
-		Monitor *m;
 
-		c->tags = newtag;
-		if ((newtag & WSMASK) && !(newtag & ~WSMASK)) {
-			for (m = mons; m; m = m->next) {
-				if (m != selmon && (m->tagset[m->seltags] & WSMASK) == newtag) {
-					sendmon(c, m);
-					unfocus(selmon->sel, 0);
-					selmon = m;
-					focus(c);
-					warpmon(selmon);
-					drawbars();
-					updatecurrentdesktop();
-					return;
-				}
-			}
-			/* Follow moved window to target workspace (Hyprland follow=true parity) */
-			{
-				Arg a = { .ui = newtag };
-				view(&a);
+		if ((newtag & WSMASK) && !(newtag & ~WSMASK) && (newtag & (newtag - 1)) == 0) {
+			/* Find existing workspace owner BEFORE modifying c->tags */
+			Monitor *owner = tagowner(newtag);
+
+			if (owner && owner != selmon) {
+				sendmon(c, owner);
+				c->tags = newtag;
+				unfocus(selmon->sel, 0);
+				selmon = owner;
+				if ((owner->tagset[owner->seltags] & WSMASK) != newtag)
+					switchmontag(owner, newtag);
 				focus(c);
+				arrange(NULL);
+				warpmon(selmon);
+				drawbars();
+				updatecurrentdesktop();
 				updateclientlist();
 				return;
 			}
+			c->tags = newtag;
+			if ((selmon->tagset[selmon->seltags] & WSMASK) != newtag)
+				switchmontag(selmon, newtag);
+			focus(c);
+			arrange(NULL);
+			drawbars();
+			updatecurrentdesktop();
+			updateclientlist();
+			return;
 		}
+		c->tags = newtag;
 		focus(NULL);
 		arrange(NULL);
 		updateclientlist();
@@ -3142,46 +3155,78 @@ migratetag(unsigned int tagmask, Monitor *dest)
 	}
 }
 
+Monitor *
+tagowner(unsigned int tagmask)
+{
+	Monitor *m;
+	Client *c;
+
+	/* 1. Currently visible on a monitor */
+	for (m = mons; m; m = m->next) {
+		if ((m->tagset[m->seltags] & WSMASK) == tagmask)
+			return m;
+	}
+	/* 2. Background workspace with live windows stays pinned to that monitor */
+	for (m = mons; m; m = m->next) {
+		for (c = m->clients; c; c = c->next) {
+			if (!(c->tags & SPTAGMASK) && (c->tags & tagmask))
+				return m;
+		}
+	}
+	return NULL;
+}
+
+void
+switchmontag(Monitor *m, unsigned int newtag)
+{
+	unsigned int i;
+
+	if (!m || !newtag)
+		return;
+	m->seltags ^= 1;
+	m->tagset[m->seltags] = newtag;
+	m->pertag->prevtag = m->pertag->curtag;
+	for (i = 0; !(newtag & (1U << i)) && i < LENGTH(tags); i++) ;
+	m->pertag->curtag = (i < LENGTH(tags)) ? (i + 1) : 1;
+
+	m->nmaster = m->pertag->nmasters[m->pertag->curtag];
+	m->mfact = m->pertag->mfacts[m->pertag->curtag];
+	m->sellt = m->pertag->sellts[m->pertag->curtag];
+	m->lt[m->sellt] = m->pertag->ltidxs[m->pertag->curtag][m->sellt];
+	m->lt[m->sellt^1] = m->pertag->ltidxs[m->pertag->curtag][m->sellt^1];
+	if (m == selmon && m->showbar != m->pertag->showbars[m->pertag->curtag])
+		togglebar(NULL);
+}
+
 void
 swapview(const Arg *arg)
 {
 	unsigned int newtag = arg->ui & WSMASK;
 	unsigned int curtag = selmon->tagset[selmon->seltags] & WSMASK;
-	Monitor *m, *other = NULL;
-	int i;
+	Monitor *owner;
 
 	if (!newtag || newtag == curtag)
 		return;
 
-	for (m = mons; m; m = m->next) {
-		if (m != selmon && (m->tagset[m->seltags] & WSMASK) == newtag) {
-			other = m;
-			break;
-		}
-	}
-
-	if (other) {
+	owner = tagowner(newtag);
+	if (owner && owner != selmon) {
 		unsigned int selsp = selmon->tagset[selmon->seltags] & SPTAGMASK;
-		unsigned int othsp = other->tagset[other->seltags] & SPTAGMASK;
+		unsigned int othsp = owner->tagset[owner->seltags] & SPTAGMASK;
 
-		migratetag(newtag, selmon);
-		migratetag(curtag, other);
-
-		selmon->seltags ^= 1;
-		selmon->tagset[selmon->seltags] = newtag | selsp;
-		other->seltags ^= 1;
-		other->tagset[other->seltags] = curtag | othsp;
-
-		for (i = 0; !(newtag & (1U << i)) && i < LENGTH(tags); i++) ;
-		selmon->pertag->prevtag = selmon->pertag->curtag;
-		selmon->pertag->curtag = (i < LENGTH(tags)) ? (i + 1) : 1;
-
-		for (i = 0; !(curtag & (1U << i)) && i < LENGTH(tags); i++) ;
-		other->pertag->prevtag = other->pertag->curtag;
-		other->pertag->curtag = (i < LENGTH(tags)) ? (i + 1) : 1;
-
+		if ((owner->tagset[owner->seltags] & WSMASK) == newtag) {
+			/* Active on another monitor: swap the two workspaces */
+			migratetag(newtag, selmon);
+			migratetag(curtag, owner);
+			switchmontag(selmon, newtag | selsp);
+			switchmontag(owner, curtag | othsp);
+		} else {
+			/* Background on another monitor: explicitly pull onto selmon */
+			migratetag(newtag, selmon);
+			switchmontag(selmon, newtag | selsp);
+		}
 		focus(NULL);
 		arrange(NULL);
+		drawbars();
 		updatecurrentdesktop();
 		return;
 	}
@@ -3195,25 +3240,43 @@ view(const Arg *arg)
 	int i;
 	unsigned int tmptag;
 	unsigned int newtag = arg->ui & TAGMASK;
-	Monitor *m;
+
+	if (arg->ui == 0) {
+		unsigned int prev = selmon->tagset[selmon->seltags ^ 1] & WSMASK;
+		if (prev && (prev & (prev - 1)) == 0) {
+			Arg a = { .ui = prev };
+			view(&a);
+			return;
+		}
+	}
 
 	if ((newtag & WSMASK) && !(newtag & ~WSMASK) && (newtag & (newtag - 1)) == 0) {
-		/* Shared global workspace: if active on another monitor, focus that monitor */
+		/* Sticky Hyprland-style workspaces:
+		 * - If workspace is visible or has windows on another monitor, jump to THAT
+		 *   monitor and show it there (never yank occupied workspaces across screens).
+		 * - If workspace is completely empty, open it on the current monitor. */
+		Monitor *owner = tagowner(newtag);
+
+		if (owner && owner != selmon) {
+			unfocus(selmon->sel, 0);
+			selmon = owner;
+			if ((owner->tagset[owner->seltags] & WSMASK) != newtag)
+				switchmontag(owner, newtag);
+			focus(NULL);
+			arrange(NULL);
+			warpmon(selmon);
+			drawbars();
+			updatecurrentdesktop();
+			return;
+		}
 		if ((selmon->tagset[selmon->seltags] & WSMASK) == newtag)
 			return;
-		for (m = mons; m; m = m->next) {
-			if (m != selmon && (m->tagset[m->seltags] & WSMASK) == newtag) {
-				unfocus(selmon->sel, 0);
-				selmon = m;
-				focus(NULL);
-				warpmon(selmon);
-				drawbars();
-				updatecurrentdesktop();
-				return;
-			}
-		}
-		/* Otherwise pull all clients with this workspace tag onto selmon */
-		migratetag(newtag, selmon);
+		switchmontag(selmon, newtag);
+		focus(NULL);
+		arrange(NULL);
+		drawbars();
+		updatecurrentdesktop();
+		return;
 	}
 
 	if (newtag == selmon->tagset[selmon->seltags])
