@@ -1,0 +1,316 @@
+/* Auseklis X: dwm config for atlas (ink palette, retro, no gaps).
+ * Colours/font/borderpx are defaults; atlas-theme overrides them via
+ * xrdb (dwm.* resources, see resources[] below) and Super+F5 reloads. */
+
+/* appearance */
+static unsigned int borderpx  = 2;
+static unsigned int snap      = 32;
+static const unsigned int systraypinning = 0;
+static const unsigned int systrayonleft  = 0;
+static const unsigned int systrayspacing = 4;
+static const int systraypinningfailfirst = 1;
+static const int showsystray  = 1;
+static const int vertpad      = 0;   /* bar padding: none (retro) */
+static const int sidepad      = 0;
+static int showbar            = 1;
+static int topbar             = 1;
+static const char *fonts[]    = { "JetBrainsMono Nerd Font:size=10" };
+static const char dmenufont[] = "JetBrainsMono Nerd Font:size=10";
+
+/* ink */
+static char normbg[]     = "#0a0a0a";
+static char normborder[] = "#1f1f1f";
+static char normfg[]     = "#d6d9dc";
+static char selfg[]      = "#000000";
+static char selbg[]      = "#6fa3d6";
+static char selborder[]  = "#6fa3d6";
+static const char *colors[][3] = {
+	/*               fg      bg      border   */
+	[SchemeNorm] = { normfg, normbg, normborder },
+	[SchemeSel]  = { selfg,  selbg,  selborder  },
+};
+
+/* scratchpads */
+typedef struct {
+	const char *name;
+	const void *cmd;
+} Sp;
+const char *spcmd1[] = { "st", "-n", "spterm", "-g", "140x38", NULL };
+const char *spcmd2[] = { "st", "-n", "spbtop", "-g", "160x46", "-e", "btop", NULL };
+static Sp scratchpads[] = {
+	/* name       cmd */
+	{ "spterm",   spcmd1 },   /* Super+`      (Hyprland special:scratch) */
+	{ "spbtop",   spcmd2 },   /* Super+Ctrl+T */
+};
+
+/* tagging */
+static const char *tags[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
+
+static const Rule rules[] = {
+	/* class              instance   title  tags mask  isfloating  monitor */
+	{ "pavucontrol",      NULL,      NULL,  0,         1,          -1 },
+	{ ".blueman-manager-wrapped", NULL, NULL, 0,       1,          -1 },
+	{ "Blueman-manager",  NULL,      NULL,  0,         1,          -1 },
+	{ "satty",            NULL,      NULL,  0,         1,          -1 },
+	{ "Nsxiv",            "au-wallpaper", NULL, 0,     1,          -1 },
+	{ "auseklis-calendar",NULL,      NULL,  0,         1,          -1 },
+	{ NULL,               "spterm",  NULL,  SPTAG(0),  1,          -1 },
+	{ NULL,               "spbtop",  NULL,  SPTAG(1),  1,          -1 },
+};
+
+/* layout(s) */
+static float mfact     = 0.55;
+static int nmaster     = 1;
+static int resizehints = 0;    /* 0: no gaps from terminal size hints */
+static const int lockfullscreen = 1;
+static const int refreshrate = 120;
+
+#include "fibonacci.c"
+static const Layout layouts[] = {
+	/* symbol  arrange */
+	{ "[]=",   tile },        /* 0 default: master + stack */
+	{ "TTT",   bstack },      /* 1 master on top (Super+S toggles 0/1) */
+	{ "[\\]",  dwindle },     /* 2 Hyprland-like dwindle */
+	{ "[M]",   monocle },     /* 3 */
+	{ "><>",   NULL },        /* 4 floating */
+	{ "===",   bstackhoriz }, /* 5 */
+	{ "[@]",   spiral },      /* 6 */
+};
+
+/* key definitions */
+#define MODKEY Mod4Mask
+#define TAGKEYS(KEY,TAG) \
+	{ MODKEY,                       KEY,      view,           {.ui = 1 << TAG} }, \
+	{ MODKEY|ShiftMask,             KEY,      tag,            {.ui = 1 << TAG} }, \
+	{ MODKEY|ControlMask,           KEY,      toggleview,     {.ui = 1 << TAG} }, \
+	{ MODKEY|ControlMask|ShiftMask, KEY,      toggletag,      {.ui = 1 << TAG} },
+
+#define SH(cmd) { .v = (const char*[]){ "/bin/sh", "-c", cmd, NULL } }
+#define AU(...) { .v = (const char*[]){ "au", __VA_ARGS__, NULL } }
+
+#define STATUSBAR "dwmblocks"
+
+/* commands */
+static char dmenumon[2] = "0";
+static const char *dmenucmd[] = { "dmenu_run", "-m", dmenumon, "-fn", dmenufont,
+	"-nb", normbg, "-nf", normfg, "-sb", selbg, "-sf", selfg, NULL };
+static const char *termcmd[]  = { "st", NULL };
+
+/* movestack: move the focused client up/down the stack (Super+Shift+J/K) */
+static void
+movestack(const Arg *arg)
+{
+	Client *c = NULL, *p = NULL, *pc = NULL, *i;
+
+	if (!selmon->sel || selmon->sel->isfloating)
+		return;
+	if (arg->i > 0) {
+		for (c = selmon->sel->next; c && (!ISVISIBLE(c) || c->isfloating); c = c->next);
+		if (!c)
+			for (c = selmon->clients; c && (!ISVISIBLE(c) || c->isfloating); c = c->next);
+	} else {
+		for (i = selmon->clients; i != selmon->sel; i = i->next)
+			if (ISVISIBLE(i) && !i->isfloating)
+				c = i;
+		if (!c)
+			for (; i; i = i->next)
+				if (ISVISIBLE(i) && !i->isfloating)
+					c = i;
+	}
+	for (i = selmon->clients; i && (!p || !pc); i = i->next) {
+		if (i->next == selmon->sel)
+			p = i;
+		if (i->next == c)
+			pc = i;
+	}
+	if (c && c != selmon->sel) {
+		Client *temp = selmon->sel->next == c ? selmon->sel : selmon->sel->next;
+		selmon->sel->next = c->next == selmon->sel ? c : c->next;
+		c->next = temp;
+		if (p && p != c)
+			p->next = c;
+		if (pc && pc != selmon->sel)
+			pc->next = selmon->sel;
+		if (selmon->sel == selmon->clients)
+			selmon->clients = c;
+		else if (c == selmon->clients)
+			selmon->clients = selmon->sel;
+		arrange(selmon);
+	}
+}
+
+/* shiftview: next/previous tag (Super+Tab / Super+Shift+Tab) */
+static void
+shiftview(const Arg *arg)
+{
+	Arg a;
+	unsigned int t = selmon->tagset[selmon->seltags] & TAGMASK;
+
+	if (arg->i > 0)
+		a.ui = (t << arg->i) | (t >> (LENGTH(tags) - arg->i));
+	else
+		a.ui = (t >> -arg->i) | (t << (LENGTH(tags) + arg->i));
+	view(&a);
+}
+
+/* cyclesplit: Super+S flips tile <-> bstack (Hyprland togglesplit) */
+static void
+cyclesplit(const Arg *arg)
+{
+	Arg a = { .v = selmon->lt[selmon->sellt] == &layouts[0] ? &layouts[1] : &layouts[0] };
+	setlayout(&a);
+}
+
+#include <X11/XF86keysym.h>
+
+static const Key keys[] = {
+	/* modifier                     key        function        argument */
+	/* apps (Auseklis bindings) */
+	{ MODKEY,                       XK_Return, spawn,          {.v = termcmd } },
+	{ MODKEY|Mod1Mask,              XK_Return, spawn,          SH("st -e fish -c 'tmux attach; or tmux new -s work'") },
+	{ MODKEY,                       XK_space,  spawn,          AU("launch") },
+	{ MODKEY,                       XK_v,      spawn,          AU("clipboard") },
+	{ MODKEY|Mod1Mask,              XK_space,  spawn,          SH("auseklis-menu") },
+	{ MODKEY|ControlMask,           XK_c,      spawn,          SH("auseklis-menu capture") },
+	{ MODKEY|ControlMask,           XK_o,      spawn,          SH("auseklis-menu toggle") },
+	{ MODKEY,                       XK_Escape, spawn,          SH("auseklis-menu system") },
+	{ MODKEY,                       XK_slash,  spawn,          SH("auseklis-keys") },
+	{ MODKEY,                       XK_o,      spawn,          SH("auseklis-project") },
+	{ MODKEY|ShiftMask,             XK_a,      spawn,          SH("auseklis-agents menu") },
+	{ MODKEY,                       XK_d,      spawn,          {.v = dmenucmd } },
+
+	/* capture */
+	{ MODKEY|ShiftMask,             XK_s,      spawn,          AU("screenshot", "area") },
+	{ MODKEY|ShiftMask,             XK_p,      spawn,          AU("screenshot", "monitor-copy") },
+	{ 0,                            XK_Print,  spawn,          AU("screenshot", "monitor-save") },
+	{ MODKEY|ShiftMask,             XK_c,      spawn,          AU("colorpick") },
+	{ MODKEY|Mod1Mask,              XK_r,      spawn,          AU("record") },
+
+	/* windows */
+	{ MODKEY,                       XK_q,      killclient,     {0} },
+	{ MODKEY,                       XK_w,      killclient,     {0} },
+	{ MODKEY,                       XK_f,      setlayout,      {.v = &layouts[3]} },
+	{ MODKEY|ShiftMask,             XK_f,      togglefullscr,  {0} },
+	{ MODKEY,                       XK_t,      togglefloating, {0} },
+	{ MODKEY,                       XK_s,      cyclesplit,     {0} },
+	{ MODKEY,                       XK_z,      zoom,           {0} },
+	{ MODKEY,                       XK_grave,  togglescratch,  {.ui = 0 } },
+	{ MODKEY|ControlMask,           XK_t,      togglescratch,  {.ui = 1 } },
+	{ MODKEY|ControlMask,           XK_d,      togglescratch,  {.ui = 1 } },
+
+	/* focus / move (stack order; H/L also hop monitors with Shift) */
+	{ MODKEY,                       XK_j,      focusstack,     {.i = +1 } },
+	{ MODKEY,                       XK_k,      focusstack,     {.i = -1 } },
+	{ MODKEY,                       XK_l,      focusstack,     {.i = +1 } },
+	{ MODKEY,                       XK_h,      focusstack,     {.i = -1 } },
+	{ MODKEY,                       XK_Down,   focusstack,     {.i = +1 } },
+	{ MODKEY,                       XK_Up,     focusstack,     {.i = -1 } },
+	{ MODKEY,                       XK_Right,  focusstack,     {.i = +1 } },
+	{ MODKEY,                       XK_Left,   focusstack,     {.i = -1 } },
+	{ MODKEY|ShiftMask,             XK_j,      movestack,      {.i = +1 } },
+	{ MODKEY|ShiftMask,             XK_k,      movestack,      {.i = -1 } },
+	{ MODKEY|ShiftMask,             XK_Down,   movestack,      {.i = +1 } },
+	{ MODKEY|ShiftMask,             XK_Up,     movestack,      {.i = -1 } },
+	{ MODKEY|ShiftMask,             XK_h,      tagmon,         {.i = -1 } },
+	{ MODKEY|ShiftMask,             XK_l,      tagmon,         {.i = +1 } },
+	{ MODKEY|ShiftMask,             XK_Left,   tagmon,         {.i = -1 } },
+	{ MODKEY|ShiftMask,             XK_Right,  tagmon,         {.i = +1 } },
+	{ MODKEY,                       XK_bracketleft,  focusmon, {.i = -1 } },
+	{ MODKEY,                       XK_bracketright, focusmon, {.i = +1 } },
+	{ MODKEY,                       XK_minus,  setmfact,       {.f = -0.05} },
+	{ MODKEY,                       XK_equal,  setmfact,       {.f = +0.05} },
+	{ MODKEY,                       XK_i,      incnmaster,     {.i = +1 } },
+	{ MODKEY|ShiftMask,             XK_i,      incnmaster,     {.i = -1 } },
+
+	/* layouts */
+	{ MODKEY|Mod1Mask,              XK_t,      setlayout,      {.v = &layouts[0]} },
+	{ MODKEY|Mod1Mask,              XK_b,      setlayout,      {.v = &layouts[1]} },
+	{ MODKEY|Mod1Mask,              XK_d,      setlayout,      {.v = &layouts[2]} },
+	{ MODKEY|Mod1Mask,              XK_m,      setlayout,      {.v = &layouts[3]} },
+	{ MODKEY|Mod1Mask,              XK_f,      setlayout,      {.v = &layouts[4]} },
+
+	/* tags */
+	{ MODKEY,                       XK_Tab,    shiftview,      {.i = +1 } },
+	{ MODKEY|ShiftMask,             XK_Tab,    shiftview,      {.i = -1 } },
+	{ MODKEY,                       XK_0,      view,           {.ui = ~0 } },
+	{ MODKEY|ShiftMask,             XK_0,      tag,            {.ui = ~0 } },
+	TAGKEYS(                        XK_1,                      0)
+	TAGKEYS(                        XK_2,                      1)
+	TAGKEYS(                        XK_3,                      2)
+	TAGKEYS(                        XK_4,                      3)
+	TAGKEYS(                        XK_5,                      4)
+	TAGKEYS(                        XK_6,                      5)
+	TAGKEYS(                        XK_7,                      6)
+	TAGKEYS(                        XK_8,                      7)
+	TAGKEYS(                        XK_9,                      8)
+
+	/* notifications */
+	{ MODKEY,                       XK_comma,  spawn,          SH("dunstctl close") },
+	{ MODKEY|ShiftMask,             XK_comma,  spawn,          SH("dunstctl close-all") },
+	{ MODKEY,                       XK_n,      spawn,          AU("notifications") },
+
+	/* system */
+	{ MODKEY|ControlMask,           XK_a,      spawn,          SH("pavucontrol") },
+	{ MODKEY|ControlMask,           XK_s,      spawn,          AU("audio-sink") },
+	{ MODKEY|ControlMask,           XK_b,      spawn,          SH("blueman-manager") },
+	{ MODKEY|ControlMask,           XK_l,      spawn,          AU("lock") },
+	{ MODKEY|ControlMask,           XK_n,      spawn,          AU("night") },
+	{ MODKEY|ShiftMask,             XK_x,      spawn,          SH("auseklis-menu system") },
+	{ MODKEY|ShiftMask,             XK_w,      spawn,          AU("wallpaper") },
+	{ MODKEY|Mod1Mask,              XK_l,      spawn,          SH("$HOME/.local/bin/toggle-dictation.sh") },
+	{ MODKEY|Mod1Mask|ShiftMask,    XK_l,      spawn,          SH("$HOME/.local/bin/toggle-dictation-live.sh") },
+	{ MODKEY,                       XK_b,      togglebar,      {0} },
+	{ MODKEY|ShiftMask,             XK_space,  spawn,          SH("pkill -x dwmblocks; dwmblocks &") },
+	{ MODKEY,                       XK_F5,     xresreload,     {0} },
+	{ MODKEY|ShiftMask,             XK_r,      quit,           {0} },  /* session loop restarts dwm */
+	{ MODKEY|ShiftMask,             XK_e,      spawn,          AU("session", "exit") },
+
+	/* media keys */
+	{ 0, XF86XK_AudioRaiseVolume,  spawn, AU("osd", "volume", "up") },
+	{ 0, XF86XK_AudioLowerVolume,  spawn, AU("osd", "volume", "down") },
+	{ 0, XF86XK_AudioMute,         spawn, AU("osd", "volume", "mute") },
+	{ 0, XF86XK_AudioMicMute,      spawn, AU("osd", "mic", "mute") },
+	{ 0, XF86XK_MonBrightnessUp,   spawn, AU("osd", "brightness", "up") },
+	{ 0, XF86XK_MonBrightnessDown, spawn, AU("osd", "brightness", "down") },
+	{ 0, XF86XK_AudioPlay,         spawn, SH("playerctl play-pause") },
+	{ 0, XF86XK_AudioNext,         spawn, SH("playerctl next") },
+	{ 0, XF86XK_AudioPrev,         spawn, SH("playerctl previous") },
+};
+
+/* button definitions */
+static const Button buttons[] = {
+	/* click                event mask      button          function        argument */
+	{ ClkLtSymbol,          0,              Button1,        cyclesplit,     {0} },
+	{ ClkLtSymbol,          0,              Button3,        setlayout,      {.v = &layouts[3]} },
+	{ ClkWinTitle,          0,              Button2,        zoom,           {0} },
+	{ ClkStatusText,        0,              Button1,        sigstatusbar,   {.i = 1} },
+	{ ClkStatusText,        0,              Button2,        sigstatusbar,   {.i = 2} },
+	{ ClkStatusText,        0,              Button3,        sigstatusbar,   {.i = 3} },
+	{ ClkStatusText,        0,              Button4,        sigstatusbar,   {.i = 4} },
+	{ ClkStatusText,        0,              Button5,        sigstatusbar,   {.i = 5} },
+	{ ClkClientWin,         MODKEY,         Button1,        movemouse,      {0} },
+	{ ClkClientWin,         MODKEY,         Button2,        togglefloating, {0} },
+	{ ClkClientWin,         MODKEY,         Button3,        resizemouse,    {0} },
+	{ ClkTagBar,            0,              Button1,        view,           {0} },
+	{ ClkTagBar,            0,              Button3,        toggleview,     {0} },
+	{ ClkTagBar,            MODKEY,         Button1,        tag,            {0} },
+	{ ClkTagBar,            MODKEY,         Button3,        toggletag,      {0} },
+};
+
+/* X resources (atlas-theme writes these; Super+F5 reloads) */
+static const XResPref resources[] = {
+	/* name                type     address */
+	{ "dwm.font",          STRING,  &fonts[0] },
+	{ "dwm.foreground",    STRING,  &colors[SchemeNorm][ColFg] },
+	{ "dwm.background",    STRING,  &colors[SchemeNorm][ColBg] },
+	{ "dwm.border",        STRING,  &colors[SchemeNorm][ColBorder] },
+	{ "dwm.foregroundSel", STRING,  &colors[SchemeSel][ColFg] },
+	{ "dwm.backgroundSel", STRING,  &colors[SchemeSel][ColBg] },
+	{ "dwm.borderSel",     STRING,  &colors[SchemeSel][ColBorder] },
+	{ "dwm.background",    STRING,  &dmenucmd[6] },
+	{ "dwm.foreground",    STRING,  &dmenucmd[8] },
+	{ "dwm.backgroundSel", STRING,  &dmenucmd[10] },
+	{ "dwm.foregroundSel", STRING,  &dmenucmd[12] },
+	{ "dwm.borderpx",      INTEGER, &borderpx },
+	{ "dwm.mfact",         FLOAT,   &mfact },
+};
