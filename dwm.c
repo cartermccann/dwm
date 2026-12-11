@@ -82,7 +82,7 @@ enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetSystemTray, NetSystemTrayOP, NetSystemTrayOrientation, NetSystemTrayOrientationHorz,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
        NetWMWindowTypeDialog, NetClientList, NetDesktopNames, NetDesktopViewport, NetNumberOfDesktops, NetCurrentDesktop, NetWMDesktop, NetLast }; /* EWMH atoms */
-enum { Manager, Xembed, XembedInfo, XLast }; /* Xembed atoms */
+enum { Manager, Xembed, XembedInfo, AuseklisMonX, AuseklisMonTags, XLast }; /* Xembed & session atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
 enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
        ClkClientWin, ClkRootWin, ClkLast }; /* clicks */
@@ -218,6 +218,8 @@ static Client *clientindir(Client *c, int dir);
 static void focusdir(const Arg *arg);
 static void movedir(const Arg *arg);
 static int getdesktopprop(Window w);
+static int getmonxprop(Window w);
+static void restoremontags(void);
 static Atom getatomprop(Client *c, Atom prop);
 static int getrootptr(int *x, int *y);
 static unsigned int getsystraywidth();
@@ -1346,6 +1348,80 @@ movedir(const Arg *arg)
 }
 
 int
+getmonxprop(Window w)
+{
+	int di;
+	unsigned long dl, nitems;
+	unsigned char *p = NULL;
+	Atom da;
+	int mx = -1;
+
+	if (XGetWindowProperty(dpy, w, xatom[AuseklisMonX], 0L, 1L, False, XA_CARDINAL,
+		&da, &di, &nitems, &dl, &p) == Success && p) {
+		if (nitems == 1)
+			mx = (int)(*(unsigned long *)p);
+		XFree(p);
+	}
+	return mx;
+}
+
+void
+restoremontags(void)
+{
+	int di;
+	unsigned long dl, nitems, i;
+	unsigned char *p = NULL;
+	Atom da;
+	Monitor *m;
+	unsigned int used = 0;
+
+	if (XGetWindowProperty(dpy, root, xatom[AuseklisMonTags], 0L, 64L, False, XA_CARDINAL,
+		&da, &di, &nitems, &dl, &p) != Success || !p)
+		return;
+	if (nitems >= 2 && (nitems % 2) == 0) {
+		unsigned long *vals = (unsigned long *)p;
+		for (m = mons; m; m = m->next) {
+			for (i = 0; i + 1 < nitems; i += 2) {
+				int saved_mx = (int)vals[i];
+				unsigned int mask = (unsigned int)(vals[i + 1] & WSMASK);
+				if (saved_mx == m->mx && mask && (mask & (mask - 1)) == 0 && !(used & mask)) {
+					unsigned int bit;
+					m->tagset[0] = m->tagset[1] = mask;
+					for (bit = 0; !(mask & (1U << bit)) && bit < LENGTH(tags); bit++) ;
+					m->pertag->curtag = m->pertag->prevtag = (bit < LENGTH(tags)) ? (bit + 1) : 1;
+					used |= mask;
+					break;
+				}
+			}
+		}
+		/* Ensure any monitor without a saved match doesn't collide with a restored tag */
+		for (m = mons; m; m = m->next) {
+			unsigned int cur = m->tagset[m->seltags] & WSMASK;
+			Monitor *tm;
+			int dup = 0;
+			for (tm = mons; tm != m; tm = tm->next) {
+				if ((tm->tagset[tm->seltags] & WSMASK) == cur) {
+					dup = 1;
+					break;
+				}
+			}
+			if (dup) {
+				unsigned int bit;
+				for (bit = 0; bit < LENGTH(tags); bit++) {
+					if (!(used & (1U << bit))) {
+						m->tagset[0] = m->tagset[1] = (1U << bit);
+						m->pertag->curtag = m->pertag->prevtag = bit + 1;
+						used |= (1U << bit);
+						break;
+					}
+				}
+			}
+		}
+	}
+	XFree(p);
+}
+
+int
 getdesktopprop(Window w)
 {
 	int di;
@@ -1625,16 +1701,29 @@ manage(Window w, XWindowAttributes *wa)
 		c->tags = t->tags;
 	} else {
 		int saved_desk = getdesktopprop(w);
+		int saved_mx = getmonxprop(w);
 		c->mon = selmon;
 		applyrules(c);
 		if (saved_desk >= 0 && !(c->tags & SPTAGMASK)) {
 			unsigned int saved_mask = 1U << saved_desk;
 			Monitor *tm;
+			int matched_mon = 0;
 			c->tags = saved_mask;
-			for (tm = mons; tm; tm = tm->next) {
-				if ((tm->tagset[tm->seltags] & WSMASK) == saved_mask) {
-					c->mon = tm;
-					break;
+			if (saved_mx >= 0) {
+				for (tm = mons; tm; tm = tm->next) {
+					if (tm->mx == saved_mx) {
+						c->mon = tm;
+						matched_mon = 1;
+						break;
+					}
+				}
+			}
+			if (!matched_mon) {
+				for (tm = mons; tm; tm = tm->next) {
+					if ((tm->tagset[tm->seltags] & WSMASK) == saved_mask) {
+						c->mon = tm;
+						break;
+					}
 				}
 			}
 		}
@@ -2336,6 +2425,9 @@ setup(void)
 	xatom[Manager] = XInternAtom(dpy, "MANAGER", False);
 	xatom[Xembed] = XInternAtom(dpy, "_XEMBED", False);
 	xatom[XembedInfo] = XInternAtom(dpy, "_XEMBED_INFO", False);
+	xatom[AuseklisMonX] = XInternAtom(dpy, "_AUSEKLIS_MON_X", False);
+	xatom[AuseklisMonTags] = XInternAtom(dpy, "_AUSEKLIS_MON_TAGS", False);
+	restoremontags();
 	netatom[NetDesktopViewport] = XInternAtom(dpy, "_NET_DESKTOP_VIEWPORT", False);
 	netatom[NetNumberOfDesktops] = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
 	netatom[NetCurrentDesktop] = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
@@ -2787,16 +2879,32 @@ updateclientlist(void)
 			}
 			XChangeProperty(dpy, c->win, netatom[NetWMDesktop], XA_CARDINAL, 32,
 				PropModeReplace, (unsigned char *)&deckindex, 1);
+			{
+				unsigned long monx = (unsigned long)(c->mon->mx >= 0 ? c->mon->mx : 0);
+				XChangeProperty(dpy, c->win, xatom[AuseklisMonX], XA_CARDINAL, 32,
+					PropModeReplace, (unsigned char *)&monx, 1);
+			}
 		}
 }
 void updatecurrentdesktop(void){
 	long rawdata[] = { selmon->tagset[selmon->seltags] };
 	int i=0;
+	unsigned long mon_pairs[32];
+	int npairs = 0;
+	Monitor *m;
+
 	while(*rawdata >> (i+1)){
 		i++;
 	}
 	long data[] = { i };
 	XChangeProperty(dpy, root, netatom[NetCurrentDesktop], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 1);
+	for (m = mons; m && npairs < 30; m = m->next) {
+		mon_pairs[npairs++] = (unsigned long)(m->mx >= 0 ? m->mx : 0);
+		mon_pairs[npairs++] = (unsigned long)(m->tagset[m->seltags] & WSMASK);
+	}
+	if (npairs > 0)
+		XChangeProperty(dpy, root, xatom[AuseklisMonTags], XA_CARDINAL, 32,
+			PropModeReplace, (unsigned char *)mon_pairs, npairs);
 }
 
 int
@@ -3228,6 +3336,7 @@ swapview(const Arg *arg)
 		arrange(NULL);
 		drawbars();
 		updatecurrentdesktop();
+		updateclientlist();
 		return;
 	}
 
@@ -3276,6 +3385,7 @@ view(const Arg *arg)
 		arrange(NULL);
 		drawbars();
 		updatecurrentdesktop();
+		updateclientlist();
 		return;
 	}
 
